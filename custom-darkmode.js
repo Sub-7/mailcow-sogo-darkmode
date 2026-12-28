@@ -8,7 +8,7 @@
  *
  * Usage:
  *   - Round button top right (left of Calendar/Address Book/Mail) opens the settings
- *   - Tab "Colors": dark mode, color sliders, header color, accent color, presets
+ *   - Tab "Colors": dark mode, HTML mails, color sliders, header color, accent color, presets
  *   - Tab "Layout": folder pane / message list width, header / user area height
  *   - Tab "Text": text size for folder pane, message list, reading pane, header, user area,
  *     and how unread messages are highlighted in the message list
@@ -43,6 +43,7 @@
     saturation: 100,    // saturation in %
     hue: 0,             // hue shift in degrees (-180 to 180)
     warmth: 0,          // warmth (sepia amount) in %
+    mailColors: 'auto', // HTML mails in dark mode: 'auto' (original if they bring own colors) | 'original' | 'dark'
     headerColor: '',    // header color as '#rrggbb', empty = SOGo default
     selectColor: '',    // accent color (selected item, round "new" buttons) as '#rrggbb', empty = same as header color
     sidenavWidth: 0,    // folder pane width in px, 0 = SOGo default
@@ -93,6 +94,8 @@
       saturation: 'Sättigung',
       hue: 'Farbton',
       warmth: 'Wärme',
+      mailColors: 'HTML-Mails',
+      mailOriginal: 'Original',
       headerColor: 'Kopfzeilen-Farbe',
       selectColor: 'Akzentfarbe',
       sameAsHeader: 'wie Kopfzeile',
@@ -119,6 +122,7 @@
       buttonTitle: 'Darkmode (Alt+Shift+D: ein/aus)',
       dialogLabel: 'Darkmode-Einstellungen',
       hintColors: 'Akzentfarbe: ausgewählter Eintrag und runde „Neu“-Knöpfe, standardmäßig wie die Kopfzeile. ' +
+        'HTML-Mails auf „Auto“: Mails mit eigenen Farbflächen erscheinen im Original, alle anderen dunkel. ' +
         'Gilt nur für diesen Browser. Alt+Shift+D schaltet ein/aus, „Auto“ folgt der Systemeinstellung.',
       hintLayout: 'Die Ränder lassen sich auch direkt mit der Maus ziehen, Doppelklick auf den Rand setzt zurück. ' +
         'Breiten gelten ab 1024 px Fensterbreite. Unter 112 px Höhe wird das Profilbild ausgeblendet.',
@@ -144,6 +148,8 @@
       saturation: 'Saturation',
       hue: 'Hue',
       warmth: 'Warmth',
+      mailColors: 'HTML mails',
+      mailOriginal: 'Original',
       headerColor: 'Header color',
       selectColor: 'Accent color',
       sameAsHeader: 'same as header',
@@ -170,6 +176,7 @@
       buttonTitle: 'Dark mode (Alt+Shift+D: on/off)',
       dialogLabel: 'Dark mode settings',
       hintColors: 'Accent color: selected item and round “new” buttons, same as the header by default. ' +
+        'HTML mails on “Auto”: mails with their own colored areas are shown as sent, all others dark. ' +
         'Applies to this browser only. Alt+Shift+D toggles on/off, “Auto” follows the system setting.',
       hintLayout: 'You can also drag the borders directly with the mouse, double-click a border to reset. ' +
         'Widths apply from a window width of 1024 px. Below 112 px height the profile picture is hidden.',
@@ -245,6 +252,10 @@
   var MODES = ['dark', 'auto', 'light'];
   var MODE_LABELS = { dark: 'modeDark', auto: 'modeAuto', light: 'modeLight' };
 
+  // Colors of HTML mails in dark mode
+  var MAIL_COLORS = ['auto', 'original', 'dark'];
+  var MAIL_LABELS = { auto: 'modeAuto', original: 'mailOriginal', dark: 'modeDark' };
+
   // ---------- Load/save settings ----------
   function clamp(v, min, max) {
     return Math.min(max, Math.max(min, v));
@@ -258,6 +269,7 @@
     s = s || {};
     var out = {};
     out.mode = MODES.indexOf(s.mode) !== -1 ? s.mode : DEFAULTS.mode;
+    out.mailColors = MAIL_COLORS.indexOf(s.mailColors) !== -1 ? s.mailColors : DEFAULTS.mailColors;
     RANGES.forEach(function (r) {
       var v = toNumber(s[r.key]);
       out[r.key] = isFinite(v) ? clamp(Math.round(v), r.min, r.max) : DEFAULTS[r.key];
@@ -677,6 +689,56 @@
     return pageBase || [1, 1, 1];
   }
 
+  // Media that gets inverted back
+  var MEDIA = ['img', 'picture', 'video', 'canvas', 'object', 'embed', 'iframe:not(.cke_wysiwyg_frame)',
+    '[style*="background-image"]'];
+
+  // HTML mails are marked by markMails(): "original" is inverted back as a whole, on a white
+  // card. CARD_COLOR is the mail's own background on top of that white. :where() keeps the
+  // padding below anything the mail sets itself. The card has to hold all of the content, also
+  // floated or wide parts: the layer that brings the saturation back only covers the card.
+  // In "dark" mails, pictures get a white backing: many logos are dark on transparent.
+  var MAIL = '.mailer_htmlcontent';
+  var MAIL_MARK = 'data-sgdm-mail';
+  var BACKING_MARK = 'data-sgdm-backing';
+  var CARD_COLOR = '--sgdm-card';
+
+  // The page filter can't show strong colors (pink comes out purple). So an original mail goes
+  // through it with little saturation, and a layer on top brings the saturation back (see
+  // layerTargets). Not with warmth, the layer would multiply its tint. Then, and without
+  // backdrop-filter, strong colors look a bit off, like in pictures.
+  var MAIL_SATURATION = 0.2;
+  var CAN_BACKDROP = !!(window.CSS && window.CSS.supports &&
+    (window.CSS.supports('backdrop-filter', 'saturate(2)') || window.CSS.supports('-webkit-backdrop-filter', 'saturate(2)')));
+
+  function mailLayer() {
+    return CAN_BACKDROP && !settings.warmth;
+  }
+
+  function mailCss() {
+    var original = MAIL + '[' + MAIL_MARK + '="original"]';
+    return [
+      original + ' {',
+      '  filter: ' + (mailLayer() ? 'saturate(' + MAIL_SATURATION + ') ' : '') + mediaFilter() + ' !important;',
+      '  background-color: var(' + CARD_COLOR + ') !important;',
+      '}',
+      MEDIA.map(function (sel) {
+        return original + ' ' + sel;
+      }).join(',\n') + ' {',
+      '  filter: none !important;',
+      '}',
+      ':where(' + original + ') {',
+      '  display: flow-root;',
+      '  min-width: min-content;',
+      '  border-radius: 4px;',
+      '  padding: 12px;',
+      '}',
+      MAIL + '[' + MAIL_MARK + '="dark"] img[' + BACKING_MARK + '] {',
+      '  background-color: #ffffff;',
+      '}'
+    ].join('\n');
+  }
+
   // The filter sits on <body>. <html> gets the dark page color, so the exact-color layers
   // (children of <html>, outside the filter) can blend on top of the filtered page.
   // The editor frame (CKEditor) stays inverted so composing is dark too.
@@ -697,11 +759,10 @@
       'md-backdrop.md-opaque, .md-panel._md-panel-backdrop {',
       '  background-color: #ffffff !important;',
       '}',
-      'img, picture, video, canvas, object, embed,',
-      'iframe:not(.cke_wysiwyg_frame),',
-      '[style*="background-image"] {',
+      MEDIA.join(', ') + ' {',
       '  filter: ' + mediaFilter() + ' !important;',
-      '}'
+      '}',
+      mailCss()
     ].join('\n') + '\n}';
   }
 
@@ -938,6 +999,106 @@
     return 'img { filter: ' + mediaFilter() + ' !important; }';
   }
 
+  // ---------- HTML mails ----------
+  // Below this lightness (darkest color channel, over white) a background counts as a color of
+  // its own. Lighter ones (white, light gray, pale tints) look fine inverted.
+  var PALE_MIN = 0.75;
+
+  // Areas and pictures smaller than this (px) are lines, spacers or tracking pixels
+  var MAIL_MIN_SIZE = 10;
+
+  // An rgb color as it looks on white paper, null for other color formats
+  function onWhite(str) {
+    var v = /^rgba?\(/.test(str) ? str.match(/[\d.]+/g).map(Number) : [];
+    if (v.length < 3) {
+      return null;
+    }
+    var alpha = v.length > 3 ? v[3] : 1;
+    return v.slice(0, 3).map(function (c) {
+      return c / 255 * alpha + 1 - alpha;
+    });
+  }
+
+  // Is this a dark or colorful area, or one with a background image? Inline elements don't
+  // count: text marker, or backgrounds pasted along with the text.
+  function isColorArea(el) {
+    var cs = window.getComputedStyle(el);
+    if (cs.display === 'inline' || cs.display === 'none') {
+      return false;
+    }
+    var c = onWhite(cs.backgroundColor);
+    if (cs.backgroundImage === 'none' && !(c && Math.min.apply(null, c) < PALE_MIN)) {
+      return false;
+    }
+    return el.offsetWidth >= MAIL_MIN_SIZE && el.offsetHeight >= MAIL_MIN_SIZE;
+  }
+
+  function hasOwnColors(mail) {
+    return [mail].concat(Array.prototype.slice.call(mail.querySelectorAll('*'))).some(isColorArea);
+  }
+
+  // Is the picture (or what it lies on, up to the mail itself) a colored area?
+  function onColorArea(img, mail) {
+    for (var el = img; el !== mail.parentElement; el = el.parentElement) {
+      if (isColorArea(el)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // No backing on colored areas (setting "dark"), the logos there are often white
+  function markPicture(img, mail) {
+    if (img.naturalWidth >= MAIL_MIN_SIZE && img.naturalHeight >= MAIL_MIN_SIZE && !onColorArea(img, mail)) {
+      img.setAttribute(BACKING_MARK, '');
+    }
+  }
+
+  // again: also mails that are marked already (after a change of the setting)
+  function markMails(again) {
+    var mails = document.querySelectorAll(MAIL + (again ? '' : ':not([' + MAIL_MARK + '])'));
+    Array.prototype.forEach.call(mails, function (mail) {
+      if (mail.parentElement.closest(MAIL)) {
+        return; // quoted mail inside a mail
+      }
+      var original = settings.mailColors === 'original' ||
+        (settings.mailColors === 'auto' && hasOwnColors(mail));
+      var bg = window.getComputedStyle(mail).backgroundColor;
+      var card = onWhite(bg);
+      mail.style.setProperty(CARD_COLOR, card ? rgbToHex(card) : bg);
+      mail.setAttribute(MAIL_MARK, original ? 'original' : 'dark');
+      // Marks that the mail itself brings along would invert that part once more
+      Array.prototype.forEach.call(mail.querySelectorAll('[' + MAIL_MARK + ']'), function (el) {
+        el.removeAttribute(MAIL_MARK);
+      });
+      Array.prototype.forEach.call(mail.querySelectorAll('img'), function (img) {
+        markPicture(img, mail);
+      });
+    });
+  }
+
+  function initMails() {
+    markMails();
+    // SOGo inserts a mail as a whole, also after "load external images"
+    if (window.MutationObserver) {
+      new MutationObserver(function () {
+        markMails();
+      }).observe(document.body, { childList: true, subtree: true });
+    }
+    document.addEventListener('load', function (e) {
+      var mail = e.target.tagName === 'IMG' ? e.target.closest('[' + MAIL_MARK + ']') : null;
+      if (!mail) {
+        return;
+      }
+      // A colored area around the picture may have had no height until now
+      if (settings.mailColors === 'auto' && onColorArea(e.target, mail)) {
+        mail.setAttribute(MAIL_MARK, 'original');
+      }
+      markPicture(e.target, mail);
+      scheduleLayers(); // the mail may have grown
+    }, true);
+  }
+
   // ---------- Apply ----------
   var styleEl = null;
 
@@ -1032,6 +1193,7 @@
   var panelRoot = null;
   var panel = null;
   var modeButtons = {};
+  var mailButtons = {};
   var sliders = {};
   var layoutSliders = {};
   var fontSliders = {};
@@ -1212,6 +1374,9 @@
     MODES.forEach(function (m) {
       modeButtons[m].classList.toggle('active', settings.mode === m);
     });
+    MAIL_COLORS.forEach(function (m) {
+      mailButtons[m].classList.toggle('active', settings.mailColors === m);
+    });
     RANGES.forEach(function (r) {
       var s = sliders[r.key];
       s.input.value = String(settings[r.key]);
@@ -1370,6 +1535,9 @@
     var modes = MODES.map(function (m) {
       return '<button type="button" class="b" data-mode="' + m + '">' + esc(t(MODE_LABELS[m])) + '</button>';
     }).join('');
+    var mailModes = MAIL_COLORS.map(function (m) {
+      return '<button type="button" class="b" data-mail="' + m + '">' + esc(t(MAIL_LABELS[m])) + '</button>';
+    }).join('');
     var rows = RANGES.map(function (r) {
       return '<div class="row"><label><span class="name">' + esc(t(r.key)) + '</span><span data-val="' + r.key + '"></span></label>' +
         '<input type="range" step="1" min="' + r.min + '" max="' + r.max + '" data-key="' + r.key + '"></div>';
@@ -1401,6 +1569,8 @@
       '</div>' +
       '<div class="page" data-page="colors">' +
       '<div class="seg">' + modes + '</div>' +
+      '<div class="row"><label><span class="name">' + esc(t('mailColors')) + '</span></label></div>' +
+      '<div class="seg" role="group" aria-label="' + esc(t('mailColors')) + '">' + mailModes + '</div>' +
       rows +
       '<div class="row color"><label><span class="name">' + esc(t('headerColor')) + '</span>' +
       '<span data-cval></span>' +
@@ -1458,6 +1628,15 @@
       modeButtons[m] = panelRoot.querySelector('[data-mode="' + m + '"]');
       modeButtons[m].addEventListener('click', function () {
         setMode(m);
+      });
+    });
+
+    MAIL_COLORS.forEach(function (m) {
+      mailButtons[m] = panelRoot.querySelector('[data-mail="' + m + '"]');
+      mailButtons[m].addEventListener('click', function () {
+        settings.mailColors = m;
+        markMails(true);
+        update();
       });
     });
 
@@ -1576,6 +1755,8 @@
     panelRoot.querySelector('[data-act="reset-colors"]').addEventListener('click', function () {
       settings.mode = DEFAULTS.mode;
       settings.lastDarkMode = DEFAULTS.mode === 'light' ? 'dark' : DEFAULTS.mode;
+      settings.mailColors = DEFAULTS.mailColors;
+      markMails(true);
       RANGES.forEach(function (r) {
         settings[r.key] = DEFAULTS[r.key];
       });
@@ -1792,6 +1973,7 @@
       applyPage();
       positionHandles();
       syncUi();
+      scheduleLayers();
     };
   }
 
@@ -1866,7 +2048,7 @@
     '.md-panel:not(._md-panel-backdrop)',
     'md-tooltip',
     '.md-tooltip',
-    'md-toast',
+    '.md-toast-content', // md-toast itself has an invisible border around it
     '.md-autocomplete-suggestions-container',
     '.md-datepicker-calendar-pane',
     'md-bottom-sheet',
@@ -2034,10 +2216,11 @@
       return out;
     }
     // opts: clip = element to clip to, panel = swatch in the panel,
-    // normal = plain color without blending (areas without text), bar = unread color bar only
+    // normal = plain color without blending (areas without text), bar = unread color bar only,
+    // backdrop = filter for what lies below instead of a color
     function add(el, hex, opts) {
       var kind = opts.bar ? 'bar' : 'area';
-      if (!el || !hex) {
+      if (!el || !(hex || opts.backdrop)) {
         return;
       }
       for (var i = 0; i < seen.length; i++) {
@@ -2052,13 +2235,19 @@
         clip: opts.clip || null,
         panel: !!opts.panel,
         normal: !!opts.normal,
-        bar: !!opts.bar
+        bar: !!opts.bar,
+        backdrop: opts.backdrop || ''
       });
     }
     function listClip(el) {
       return el.closest('md-virtual-repeat-container') || el.closest('md-content');
     }
     // Order = stacking order of the layers
+    if (mailLayer()) {
+      Array.prototype.forEach.call(document.querySelectorAll(MAIL + '[' + MAIL_MARK + '="original"]'), function (el) {
+        add(el, '', { backdrop: 'saturate(' + 1 / MAIL_SATURATION + ')' });
+      });
+    }
     if (settings.headerColor) {
       Array.prototype.forEach.call(document.querySelectorAll(HEADER_SELECTORS.join(',')), function (el) {
         add(el, settings.headerColor, {});
@@ -2202,6 +2391,70 @@
     return list;
   }
 
+  // The same for the mail layer, but exact: only the parts of a hole outside the ones before it
+  // are kept. A merged box would also take the colors from the mail next to the holes. Round
+  // holes that overlap others count as boxes.
+  function splitHoles(list) {
+    var overlap = function (a, b) {
+      return a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2;
+    };
+    var out = [];
+    list.forEach(function (hole) {
+      var alone = !list.some(function (o) {
+        return o !== hole && overlap(o, hole);
+      });
+      if (alone) {
+        out.push(hole);
+        return;
+      }
+      var parts = [{ x1: hole.x1, y1: hole.y1, x2: hole.x2, y2: hole.y2, round: false }];
+      out.forEach(function (o) {
+        var rest = [];
+        parts.forEach(function (p) {
+          if (!overlap(p, o)) {
+            rest.push(p);
+            return;
+          }
+          var y1 = Math.max(p.y1, o.y1);
+          var y2 = Math.min(p.y2, o.y2);
+          rest.push(
+            { x1: p.x1, y1: p.y1, x2: p.x2, y2: y1, round: false },
+            { x1: p.x1, y1: y2, x2: p.x2, y2: p.y2, round: false },
+            { x1: p.x1, y1: y1, x2: o.x1, y2: y2, round: false },
+            { x1: o.x2, y1: y1, x2: p.x2, y2: y2, round: false }
+          );
+        });
+        parts = rest.filter(function (p) {
+          return p.x2 > p.x1 && p.y2 > p.y1;
+        });
+      });
+      out = out.concat(parts);
+    });
+    return out;
+  }
+
+  // Does a floating element (as a hole) lie on top of the visible part of a target? Mostly it
+  // comes later in the page. SOGo's messages and the round "new" button come earlier, for those
+  // the browser's hit test tells.
+  function liesOnTop(h, tg, v) {
+    if (tg.el.compareDocumentPosition(h.el) & 4) {
+      return true;
+    }
+    if (!document.elementsFromPoint) {
+      return false;
+    }
+    var hits = document.elementsFromPoint((Math.max(h.x1, v.x1) + Math.min(h.x2, v.x2)) / 2,
+      (Math.max(h.y1, v.y1) + Math.min(h.y2, v.y2)) / 2);
+    var above = false;
+    for (var i = 0; i < hits.length; i++) {
+      if (tg.el.contains(hits[i])) {
+        return above;
+      }
+      above = above || h.el.contains(hits[i]);
+    }
+    return false;
+  }
+
   // Cuts a polygon to a rectangle (Sutherland-Hodgman)
   function clipToRect(pts, x1, y1, x2, y2) {
     var inside = [
@@ -2318,7 +2571,7 @@
       var round = !tg.bar && !tg.panel &&
         (tg.el.matches(ACCENT_FAB) || tg.el.tagName === 'SG-RIPPLE' || isRound(tg.el, r));
       // Visible part
-      var vis = { x1: r.left, y1: r.top, x2: r.right, y2: r.bottom };
+      var vis = tg.backdrop ? shownRect(tg.el, r) : { x1: r.left, y1: r.top, x2: r.right, y2: r.bottom };
       if (tg.bar) {
         // 4px (times the text size zoom) at the left edge, like the box-shadow in unreadCss
         var z = tg.el.currentCSSZoom || (tg.el.offsetWidth ? r.width / tg.el.offsetWidth : 1) || 1;
@@ -2373,12 +2626,8 @@
           }
         });
         floating.forEach(function (h) {
-          // Only what lies on top: comes later in the page and doesn't contain the element
-          if (h.el && (h.el === tg.el || h.el.contains(tg.el) ||
-              !(tg.el.compareDocumentPosition(h.el) & 4))) {
-            return;
-          }
-          if (overlaps(h)) {
+          // Only what lies on top and doesn't contain the element
+          if (overlaps(h) && (!h.el || (!h.el.contains(tg.el) && liesOnTop(h, tg, vis)))) {
             holes.push(h);
           }
         });
@@ -2395,7 +2644,7 @@
           }
         }
       }
-      holes = mergeHoles(holes);
+      holes = tg.backdrop ? splitHoles(holes) : mergeHoles(holes);
       // Completely covered: no layer at all
       for (var hi = 0; hi < holes.length; hi++) {
         var hh = holes[hi];
@@ -2404,14 +2653,15 @@
         }
       }
       var dim = tg.panel ? 0 : dimFor(tg.el, backdrops);
-      var plan = tg.normal ? { layers: [{ mode: 'normal', color: rgbToHex(dimmed(hexToRgb(tg.hex), dim)) }] } :
-        exactPlan(tg.hex, dim);
+      var plan = tg.backdrop ? { layers: [{ mode: 'normal', color: 'transparent' }] } :
+        tg.normal ? { layers: [{ mode: 'normal', color: rgbToHex(dimmed(hexToRgb(tg.hex), dim)) }] } :
+          exactPlan(tg.hex, dim);
       var clipPath = holeClipPath(holes, L, T, W, H, vis);
       var radius = layerRadius(tg, r, round);
       plan.layers.forEach(function (pl) {
         var d = layers[n] || newLayer();
         n++;
-        var sig = [L, T, W, H, pl.color, pl.mode, radius, clipPath].join('|');
+        var sig = [L, T, W, H, pl.color, pl.mode, tg.backdrop, radius, clipPath].join('|');
         if (d.getAttribute('data-sgdm-sig') === sig && d.style.display === 'block') {
           return;
         }
@@ -2424,6 +2674,8 @@
         st.height = H + 'px';
         st.background = pl.color;
         st.mixBlendMode = pl.mode;
+        st.webkitBackdropFilter = tg.backdrop;
+        st.backdropFilter = tg.backdrop;
         st.borderRadius = radius;
         st.webkitClipPath = clipPath;
         st.clipPath = clipPath;
@@ -2531,6 +2783,7 @@
   window.addEventListener('storage', function (e) {
     if (e.key === STORAGE_KEY) {
       settings = load();
+      markMails(true);
       applyPage();
       applyAllEditors();
       syncUi();
@@ -2544,6 +2797,7 @@
     buildHandles();
     syncUi();
     applyPage();
+    initMails();
     initLayers();
   }
 
