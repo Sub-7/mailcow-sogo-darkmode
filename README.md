@@ -309,7 +309,7 @@ The settings key in users' browsers (`sogoDarkModeSettings`) is harmless without
 ## Known limitations
 
 - Quoted HTML mails in the compose window are always inverted.
-- In original mails, very strong colors (for example pure blue) look a bit weaker. With *Warmth*, or in browsers without `backdrop-filter`, this affects all strong colors.
+- With *Warmth*, or in browsers without `backdrop-filter`, original mails are not exact: white looks slightly gray and strong colors look a bit off. With *Saturation* below 50 %, original mails get paler too.
 - In dark mode, the subject color of unread messages (*Colored subject*) is as close as the color filter allows. Very saturated colors, for example pure blue, look lighter there. Color bar and background are exact.
 - Text size of folder pane and message list can't go below 100 %.
 - Widths only apply from a window width of 1024 px. Below that, SOGo shows the folder pane as a slide-out menu.
@@ -317,6 +317,7 @@ The settings key in users' browsers (`sogoDarkModeSettings`) is harmless without
 
 ## Changelog
 
+- **1.5.0**: HTML mails with colored or dark areas, or with a background image, are now shown in their original colors in dark mode, on a light card. **This is on by default**, so many newsletters look bright after the update. To get the old look back, set *HTML mails* to *Dark* in the Colors tab, or `DEFAULTS.mailColors` to `'dark'` for everyone. All other mails stay dark, and their images get a white backing so that dark logos stay readable. The original colors don't depend on the darkness, brightness, contrast and hue sliders.
 - **1.4.1**: The bar above the message, contact and task lists in selection mode ("2 selected") and the search results bar now use the header color too ([#1](https://github.com/Sub-7/mailcow-sogo-darkmode/issues/1)). The sender field in the compose header is a lighter shade of the header color instead of SOGo's green. The animation after "Send" uses the accent color. On phones and small windows, colors no longer show through the message view when it covers the message list.
 - **1.4.0**: Colors you pick are now shown exactly in dark mode, at any darkness level: header, compose window header, accent color (selected item, round "new" buttons), color bar and background of unread messages, and the color swatches in the panel. Before, the color filter changed them (pure blue looked almost black). Menus, tooltips, messages and dialogs on top keep their own colors. Dialog backdrops now dim the page in dark mode instead of covering it with a light gray haze.
 - **1.3.1**: Header color now also applies to the compose window (normal and full size). The round "new" buttons (write message, new contact, new event) use the accent color. "Selected item" is now called "Accent color".

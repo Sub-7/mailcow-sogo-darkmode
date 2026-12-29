@@ -1,6 +1,6 @@
 /*
  * SOGo Dark Mode for mailcow-dockerized
- * Version 1.4.1 – exact colors in dark mode, header/accent color, layout, draggable borders, text size, unread highlighting
+ * Version 1.5.0 – exact colors in dark mode, header/accent color, layout, draggable borders, text size, unread highlighting
  * -----------------------------------------------------------------------------------------------
  * File:   data/conf/sogo/custom-darkmode.js
  * Mounted as js/theme.js into the SOGo container via docker-compose.override.yml.
@@ -31,7 +31,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.4.1';
+  var VERSION = '1.5.0';
   var PROJECT_URL = 'https://github.com/Sub-7/mailcow-sogo-darkmode';
 
   // ---------- Server-wide defaults ----------
@@ -696,18 +696,17 @@
   // HTML mails are marked by markMails(): "original" is inverted back as a whole, on a white
   // card. CARD_COLOR is the mail's own background on top of that white. :where() keeps the
   // padding below anything the mail sets itself. The card has to hold all of the content, also
-  // floated or wide parts: the layer that brings the saturation back only covers the card.
+  // floated or wide parts: the layer on top (see mailFilters) only covers the card.
   // In "dark" mails, pictures get a white backing: many logos are dark on transparent.
   var MAIL = '.mailer_htmlcontent';
   var MAIL_MARK = 'data-sgdm-mail';
   var BACKING_MARK = 'data-sgdm-backing';
   var CARD_COLOR = '--sgdm-card';
 
-  // The page filter can't show strong colors (pink comes out purple). So an original mail goes
-  // through it with little saturation, and a layer on top brings the saturation back (see
-  // layerTargets). Not with warmth, the layer would multiply its tint. Then, and without
-  // backdrop-filter, strong colors look a bit off, like in pictures.
-  var MAIL_SATURATION = 0.2;
+  // The page filter can't show white, black and strong colors (pink comes out purple). So an
+  // original mail goes through it with less contrast and saturation, and a layer on top undoes
+  // the page filter and brings both back (see mailFilters). Not with warmth, the layer would
+  // multiply its tint. Then, and without backdrop-filter, the mail looks a bit off, like pictures.
   var CAN_BACKDROP = !!(window.CSS && window.CSS.supports &&
     (window.CSS.supports('backdrop-filter', 'saturate(2)') || window.CSS.supports('-webkit-backdrop-filter', 'saturate(2)')));
 
@@ -715,11 +714,40 @@
     return CAN_BACKDROP && !settings.warmth;
   }
 
+  // Filters for original mails: "mail" for the mail itself, "layer" for the layer on top
+  function mailFilters() {
+    var strength = settings.strength / 100;
+    var brightness = settings.brightness / 100;
+    var contrast = settings.contrast / 100;
+    var saturation = settings.saturation / 100;
+    // How far from middle gray a value can be without being cut off by brightness and contrast
+    var reach = Math.min(Math.min(1, 0.5 + 0.5 / contrast) / brightness - 0.5,
+      0.5 - Math.max(0, 0.5 - 0.5 / contrast) / brightness);
+    // Contrast and saturation left after the page filter. With 60 % contrast there is room for
+    // 43 % saturation, then even pure blue and yellow are not cut off.
+    var range = 0.6 * Math.min(2 * strength - 1, 2 * reach);
+    var sat = 0.43 / Math.max(1, saturation);
+    return {
+      // The hue is turned back here and not in the layer: where something see-through lies on the
+      // mail (menus fading in, messages), there is no layer, and the mail only looks pale.
+      mail: 'saturate(' + sat + ') invert(1) contrast(' + range / (2 * strength - 1) + ')' +
+        ' hue-rotate(' + (180 - settings.hue) + 'deg)',
+      // The page filter backwards. Below 50 % saturation the mail gets paler too: there is not
+      // enough color left to bring back. 2 / 255 is a bit more contrast than needed, so that white
+      // and black stay pure on graphics cards that round differently.
+      layer: 'saturate(' + 1 / Math.max(0.5, saturation) + ')' +
+        ' contrast(' + 1 / contrast + ')' +
+        ' brightness(' + 1 / brightness + ')' +
+        ' contrast(' + 1 / (range - 2 / 255) + ')' +
+        ' saturate(' + 1 / sat + ')'
+    };
+  }
+
   function mailCss() {
     var original = MAIL + '[' + MAIL_MARK + '="original"]';
     return [
       original + ' {',
-      '  filter: ' + (mailLayer() ? 'saturate(' + MAIL_SATURATION + ') ' : '') + mediaFilter() + ' !important;',
+      '  filter: ' + (mailLayer() ? mailFilters().mail : mediaFilter()) + ' !important;',
       '  background-color: var(' + CARD_COLOR + ') !important;',
       '}',
       MEDIA.map(function (sel) {
@@ -2244,8 +2272,9 @@
     }
     // Order = stacking order of the layers
     if (mailLayer()) {
+      var undo = mailFilters().layer;
       Array.prototype.forEach.call(document.querySelectorAll(MAIL + '[' + MAIL_MARK + '="original"]'), function (el) {
-        add(el, '', { backdrop: 'saturate(' + 1 / MAIL_SATURATION + ')' });
+        add(el, '', { backdrop: undo });
       });
     }
     if (settings.headerColor) {
